@@ -59,9 +59,20 @@ export const ChatThread = ({
     }
   }, [selection]);
 
-  // Default to first available model.
+  // Default to first available model — and also fall back here when the
+  // current selection points to a provider/model that no longer exists
+  // (admin removed it from env, stale localStorage, or stale initialSelection
+  // hydrated from an old conversation row). Without this fallback the picker
+  // appears blank and every send returns 400.
   useEffect(() => {
-    if (selection || providers.length === 0) return;
+    if (providers.length === 0) return;
+    const isValid =
+      selection !== null &&
+      (providers
+        .find((p) => p.id === selection.providerId)
+        ?.models.some((m) => m.id === selection.modelId) ??
+        false);
+    if (isValid) return;
     const first = providers[0];
     const m = first?.models[0];
     if (first && m) setSelection({ providerId: first.id, modelId: m.id });
@@ -144,10 +155,15 @@ export const ChatThread = ({
   useEffect(
     () =>
       onChatResetRequested(() => {
+        // Abort any in-flight stream first — otherwise its onFinish writes
+        // the assistant reply to the OLD conversation while useChat keeps
+        // appending chunks into the now-empty messages array of the new
+        // thread, leaving the two views desynced.
+        stop();
         setMessages([]);
         conversationIdRef.current = undefined;
       }),
-    [setMessages],
+    [setMessages, stop],
   );
 
   const streaming = status === "submitted" || status === "streaming";

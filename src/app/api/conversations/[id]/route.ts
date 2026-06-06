@@ -1,8 +1,13 @@
 import { NextResponse } from "next/server";
 import { and, asc, eq } from "drizzle-orm";
+import { z } from "zod";
 
 import { db, schema } from "@/db/client";
 import { auth } from "@/lib/auth";
+
+const patchSchema = z.object({
+  title: z.string().trim().min(1).max(120),
+});
 
 export const runtime = "nodejs";
 
@@ -76,17 +81,22 @@ export const PATCH = async (
   if (result.error === "notfound") {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
-  const body = (await request.json().catch(() => ({}))) as {
-    title?: string;
-  };
-  if (typeof body.title === "string") {
-    const next = body.title.trim().slice(0, 120);
-    if (next) {
-      await db
-        .update(schema.conversation)
-        .set({ title: next })
-        .where(eq(schema.conversation.id, id));
-    }
+  let json: unknown;
+  try {
+    json = await request.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
   }
+  const parsed = patchSchema.safeParse(json);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: "Invalid body", issues: z.flattenError(parsed.error) },
+      { status: 400 },
+    );
+  }
+  await db
+    .update(schema.conversation)
+    .set({ title: parsed.data.title })
+    .where(eq(schema.conversation.id, id));
   return NextResponse.json({ ok: true });
 };

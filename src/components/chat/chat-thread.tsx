@@ -3,7 +3,13 @@
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, type UIMessage } from "ai";
 import { nanoid } from "nanoid";
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { toast } from "sonner";
 
 import { Composer, type Attachment } from "@/components/chat/composer";
@@ -21,6 +27,25 @@ import {
 
 const STORAGE_KEY = "chatpasgpt:last-selection";
 
+const noSubscription = () => () => {};
+const readStoredSelection = () => localStorage.getItem(STORAGE_KEY);
+const parseSelection = (raw: string | null): ModelSelection | null => {
+  try {
+    return raw ? (JSON.parse(raw) as ModelSelection) : null;
+  } catch {
+    return null;
+  }
+};
+
+// useChat keeps the transport it was created with, so the conversation id and
+// the model are passed with each message (see handleSend), not captured here.
+const transport = new DefaultChatTransport({
+  api: "/api/chat",
+  prepareSendMessagesRequest: ({ id, body, messages }) => ({
+    body: { id, ...body, messages },
+  }),
+});
+
 type Props = {
   conversationId?: string;
   initialMessages?: UIMessage[];
@@ -33,7 +58,7 @@ export const ChatThread = ({
   initialSelection,
 }: Props) => {
   const { providers } = useProviders();
-  const [selection, setSelection] = useState<ModelSelection | null>(
+  const [pickedSelection, setPickedSelection] = useState<ModelSelection | null>(
     initialSelection ?? null,
   );
   // Holds the active conversation id. Initialised from the route param when
@@ -46,67 +71,31 @@ export const ChatThread = ({
     conversationIdRef.current = conversationId;
   }, [conversationId]);
 
-  // Restore last selection from storage on mount.
-  useEffect(() => {
-    if (selection) return;
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      try {
-        setSelection(JSON.parse(raw) as ModelSelection);
-      } catch {
-        /* noop */
-      }
-    }
-  }, [selection]);
-
-  // Default to first available model — and also fall back here when the
-  // current selection points to a provider/model that no longer exists
-  // (admin removed it from env, stale localStorage, or stale initialSelection
-  // hydrated from an old conversation row). Without this fallback the picker
+  // The conversation's own model, or the last one used in this browser. Falls
+  // back to the first available model when that one no longer exists (removed
+  // from env, stale localStorage, old conversation row): without it the picker
   // appears blank and every send returns 400.
-  useEffect(() => {
-    if (providers.length === 0) return;
-    const isValid =
-      selection !== null &&
-      (providers
-        .find((p) => p.id === selection.providerId)
-        ?.models.some((m) => m.id === selection.modelId) ??
-        false);
-    if (isValid) return;
+  const storedSelection = useSyncExternalStore(
+    noSubscription,
+    readStoredSelection,
+    () => null,
+  );
+  const selection = useMemo(() => {
+    const wanted = pickedSelection ?? parseSelection(storedSelection);
     const first = providers[0];
-    const m = first?.models[0];
-    if (first && m) setSelection({ providerId: first.id, modelId: m.id });
-  }, [providers, selection]);
+    if (!first?.models[0]) return wanted;
+    const isValid = providers
+      .find((p) => p.id === wanted?.providerId)
+      ?.models.some((m) => m.id === wanted?.modelId);
+    return isValid
+      ? wanted
+      : { providerId: first.id, modelId: first.models[0].id };
+  }, [pickedSelection, storedSelection, providers]);
 
   // Persist selection.
   useEffect(() => {
     if (selection) localStorage.setItem(STORAGE_KEY, JSON.stringify(selection));
   }, [selection]);
-
-  // Selection has to be readable inside the transport at SEND time, but the
-  // transport itself must be stable — useChat keeps its initial Chat instance
-  // (with its captured transport) and never swaps it when `transport` changes.
-  // So we route selection through a ref the closure reads at call time.
-  const selectionRef = useRef<ModelSelection | null>(selection);
-  useEffect(() => {
-    selectionRef.current = selection;
-  }, [selection]);
-
-  const transport = useMemo(
-    () =>
-      new DefaultChatTransport({
-        api: "/api/chat",
-        prepareSendMessagesRequest: ({ messages, id }) => ({
-          body: {
-            id: conversationIdRef.current ?? id,
-            providerId: selectionRef.current?.providerId,
-            modelId: selectionRef.current?.modelId,
-            messages,
-          },
-        }),
-      }),
-    [],
-  );
 
   const {
     messages,
@@ -185,6 +174,8 @@ export const ChatThread = ({
       toast.error("Pick a model first");
       return;
     }
+    // Keep this thread on its model, even if another tab changes the stored one.
+    setPickedSelection(selection);
     const parts: UIMessage["parts"] = [];
     for (const a of attachments) {
       parts.push({
@@ -214,7 +205,16 @@ export const ChatThread = ({
     }
 
     try {
-      await sendMessage({ role: "user", parts });
+      await sendMessage(
+        { role: "user", parts },
+        {
+          body: {
+            id: newConversationId,
+            providerId: selection.providerId,
+            modelId: selection.modelId,
+          },
+        },
+      );
     } catch (err) {
       console.error("[chat] sendMessage threw", err);
       toast.error(
@@ -231,7 +231,7 @@ export const ChatThread = ({
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
       <header className="flex shrink-0 items-center justify-between gap-2 border-b bg-background px-4 py-2">
         <div className="flex items-center gap-3">
-          <ProviderModelPicker value={selection} onChange={setSelection} />
+          <ProviderModelPicker value={selection} onChange={setPickedSelection} />
           {streaming && (
             <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
               <span className="size-1.5 animate-pulse rounded-full bg-primary" />

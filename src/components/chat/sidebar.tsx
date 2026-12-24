@@ -35,34 +35,36 @@ type ConversationItem = {
 
 type Props = { user: { name: string; email: string } };
 
+const fetchConversations = async () => {
+  const res = await fetch("/api/conversations");
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = (await res.json()) as { conversations: ConversationItem[] };
+  return data.conversations;
+};
+
 export const Sidebar = ({ user }: Props) => {
   const router = useRouter();
   const pathname = usePathname();
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const refresh = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
-    try {
-      const res = await fetch("/api/conversations");
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as { conversations: ConversationItem[] };
-      setConversations(data.conversations);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to load");
-    } finally {
-      setLoading(false);
-    }
+  const refresh = useCallback(() => {
+    fetchConversations()
+      .then(setConversations)
+      .catch((err: unknown) =>
+        toast.error(err instanceof Error ? err.message : "Failed to load"),
+      )
+      .finally(() => setLoading(false));
   }, []);
 
   // Initial load + refetch when navigating between threads.
   useEffect(() => {
-    void refresh();
+    refresh();
   }, [refresh, pathname]);
 
-  // Refetch silently whenever ChatThread tells us the list changed
+  // Refetch whenever ChatThread tells us the list changed
   // (new thread created, stream finished with auto-title, deletion…).
-  useEffect(() => onConversationsChanged(() => void refresh(true)), [refresh]);
+  useEffect(() => onConversationsChanged(refresh), [refresh]);
 
   const onDelete = async (id: string) => {
     const prev = conversations;

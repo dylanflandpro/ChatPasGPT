@@ -8,6 +8,7 @@ export const generateTitle = async (
   modelId: string,
   firstUserMessage: string,
 ): Promise<string> => {
+  const fallback = firstUserMessage.slice(0, 60).trim() || "New chat";
   try {
     const { text } = await generateText({
       model: getModel(providerId, modelId),
@@ -17,8 +18,9 @@ export const generateTitle = async (
         "Summarise the user's first message as a thread title in 3 to 6 words. No quotes, no trailing punctuation, no emoji, no prefix.",
       prompt: firstUserMessage.slice(0, 800),
     });
-    return text.replace(/["'.]/g, "").trim().slice(0, 80) || "New chat";
+    // Reasoning models can spend the whole token budget thinking and return "".
+    return text.replace(/["'.]/g, "").trim().slice(0, 80) || fallback;
   } catch {
-    return firstUserMessage.slice(0, 60).trim() || "New chat";
+    return fallback;
   }
 };

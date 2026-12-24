@@ -109,7 +109,9 @@ export const Sidebar = ({ user }: Props) => {
         </Button>
       </div>
 
-      <ScrollArea className="flex-1 px-2">
+      {/* Radix wraps the content in a display:table div, which grows with long
+          titles and pushes the row menu out of the sidebar. */}
+      <ScrollArea className="flex-1 px-2 [&>[data-slot=scroll-area-viewport]>div]:block!">
         <ul className="space-y-1 pb-3">
           {loading &&
             Array.from({ length: 6 }).map((_, i) => (

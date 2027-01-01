@@ -60,5 +60,4 @@ Open http://localhost:3000 and create an account. It stays on your machine.
 ## Known limits
 
 - Scanned PDFs don't work: the text is extracted, there is no OCR.
-- With models that think before they answer, a conversation can keep the title "New chat": the 24 tokens allowed for the title go to the thinking.
 - There are no automated tests yet.
